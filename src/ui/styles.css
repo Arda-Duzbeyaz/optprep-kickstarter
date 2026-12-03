@@ -389,6 +389,8 @@ details > summary { cursor: pointer; }
 
 /* ---------- Question area (runner) ---------- */
 .qhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; color: var(--text-2); font-size: 13px; }
+.practice-question-status { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; text-align: right; }
+.practice-timer-hidden .practice-timing { display: none; }
 .timer { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 16px; color: var(--text); }
 .timer.low { color: var(--wrong); }
 .pace { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text-2); }
