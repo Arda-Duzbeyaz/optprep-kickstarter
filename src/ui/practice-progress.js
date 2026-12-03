@@ -56,7 +56,9 @@ export function skillProgress(store, section, family, { budgetMs, notice, learni
       h('div', { class: 'row' }, bubbles(p.levels.length, p.verified.length), checkpointLabel(p)),
       h('p', { class: 'small-note' }, `Difficulty ${p.target} · ${p.streak}/3 cold successes${p.review.length ? ' · recheck due' : ''}`),
       bto && otherCheckpointText(p) ? h('p', { class: 'small-note' }, otherCheckpointText(p)) : null,
-      h('p', { class: 'small-note muted' }, `Three consecutive fresh, correct, unaided answers at the same difficulty, each within ${seconds} s, verify it. ${bto ? 'Mixed practice and timed Beat the Odds share this progress.' : 'Other skills can appear between them.'}`),
+      h('p', { class: 'small-note muted' }, 'Three consecutive fresh, correct, unaided answers at the same difficulty',
+        h('span', { class: 'practice-timing' }, `, each within ${seconds} s,`),
+        ` verify it. ${bto ? 'Mixed practice and timed Beat the Odds share this progress.' : 'Other skills can appear between them.'}`),
       availability?.blocked ? h('p', { class: 'small-note muted checkpoint-availability', role: 'status' }, availabilityText(availability)) : null);
     mount(root,
       h('div', { class: 'row skill-progress-head' }, h('strong', {}, familyTitle(section, family)),
