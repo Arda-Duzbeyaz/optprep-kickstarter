@@ -85,7 +85,9 @@ function paintTimer(el, ms) {
 export function runFeedbackSession(root, { sectionId, mode, family, count, store, onDone, items: fixedItems, title, setNumber, diagnose = false, onMiss, noHints = false, scope = 'all' }) {
   const section = PRACTICE_MODULES[sectionId];
   const cfg = SECTIONS[sectionId];
-  const resumable = mode === 'practice' && !fixedItems && setNumber == null;
+  const practice = mode === 'practice';
+  const resumable = practice && !fixedItems && setNumber == null;
+  const showTimer = () => !practice || store.settings().showPracticeTimer !== false;
   const options = { sectionId, mode, family, count, store, onDone, title, diagnose, onMiss, noHints, scope };
   const saved = resumable ? store.practiceSession?.(sectionId, family || null, scope) : null;
   if (resumable && !saved && store.rawPracticeSession?.(sectionId, family || null, scope)) {
@@ -230,13 +232,21 @@ export function runFeedbackSession(root, { sectionId, mode, family, count, store
     const body = itemBody(item, { preview: mode !== 'drill', notation, keys: keysOf(store), label: `Question ${idx + 1} of ${limit}`,
       onChange: () => { if (restoring) return; if (tapSubmits && item.kind === 'mcq') submit(); else saveActive(); } });
     const t = timerEl();
-    const paceEl = (paceMs || mixedAttempt) && mode !== 'drill' ? h('span', { class: 'num pace', title: 'Training checkpoint budget; not a verified Optiver per-question limit' }) : null;
+    const paceEl = (paceMs || mixedAttempt) && mode !== 'drill' ? h('span', { class: 'num pace', 'aria-live': 'off', title: 'Training checkpoint budget; not a verified Optiver per-question limit' }) : null;
+    const panel = h('div', { class: showTimer() ? 'panel' : 'panel practice-timer-hidden' });
+    const timerToggle = practice ? h('button', { class: 'btn small', type: 'button', 'aria-pressed': String(showTimer()), onclick: () => {
+      store.setSetting('showPracticeTimer', !showTimer());
+      timerToggle.setAttribute('aria-pressed', String(showTimer()));
+      panel.classList.toggle('practice-timer-hidden', !showTimer());
+    } }, 'Show timer') : null;
+    const questionCount = h('span', {}, `${idx + 1} / ${limit}`, mode === 'drill' ? [' · ', t] : null,
+      paceEl ? h('span', { class: 'practice-timing' }, ' · ', paceEl) : null);
     // The family name can give the method away (e.g. "cheap bundle: buy it, sell the parts"),
     // so it is shown only after the answer is in, except when the learner chose the family.
     const famLabel = h('span', {}, family || mode === 'learn' ? ` · ${familyTitle(section, item.family)}` : '');
     const head = h('div', { class: 'qhead' },
       h('span', {}, `${title || cfg.title} · ${resumable ? family ? 'Learn a skill' : 'Mixed practice' : modeLabel(mode)}`, famLabel),
-      h('span', {}, `${idx + 1} / ${limit}`, mode === 'drill' ? ' · ' : '', mode === 'drill' ? t : '', paceEl ? ' · ' : '', paceEl));
+      timerToggle ? h('div', { class: 'practice-question-status' }, questionCount, timerToggle) : questionCount);
     const repeatNote = !fresh && setNumber == null ? h('small', { class: 'practice-repeat-note muted',
       title: 'This question is already in your saved exposure history. It counts as revision and cannot earn a fresh cold checkpoint.' }, 'Previously seen · revision') : null;
     const helpBtn = mixedAttempt && mode === 'practice' ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { current.aided = true; helpBtn.textContent = 'Help recorded · learning only'; helpBtn.disabled = true; saveActive(); } }, 'Used outside help') : null;
@@ -254,13 +264,16 @@ export function runFeedbackSession(root, { sectionId, mode, family, count, store
       updateLearningStrip();
       mount(skillSlot, skillProgress(store, sectionId, family, { budgetMs: current.budgetMs, learning: true, onCoverage: updateLearningStrip }));
     }
-    mount(root, h('h1', { class: 'visually-hidden' }, `${title || cfg.title}: ${modeLabel(mode)}`),
-      h('div', { class: 'panel' }, head,
-        h('div', { class: 'practice-block-status' }, progressText, progress), repeatNote,
-        levelStrip,
-        resumable && !family ? h('p', { class: 'small-note muted' }, `Mixed ${scope === 'covered' ? 'covered' : 'all'} skills · Topic and difficulty stay hidden until submission. ${standardTime ? masteryBudget ? `Fresh, correct, unaided answers within ${masteryBudget / 1000} seconds count towards mastery.` : 'Cold, unaided answers within training pace can verify a checkpoint.' : 'Extra-time practice does not earn checkpoints.'}`) : null,
-        tapSubmits && item.kind === 'mcq' ? h('p', { class: 'small-note muted' }, 'Tapping an option submits it.') : null,
-        body.el, hints?.box, controls, saveNote, after, skillSlot));
+    const checkpointRule = !standardTime ? 'Extra-time practice does not earn checkpoints.'
+      : masteryBudget ? ['Fresh, correct, unaided answers at training pace', h('span', { class: 'practice-timing' }, ` (${masteryBudget / 1000} seconds)`), ' count towards mastery.']
+        : 'Cold, unaided answers within training pace can verify a checkpoint.';
+    mount(panel, head,
+      h('div', { class: 'practice-block-status' }, progressText, progress), repeatNote,
+      levelStrip,
+      resumable && !family ? h('p', { class: 'small-note muted' }, `Mixed ${scope === 'covered' ? 'covered' : 'all'} skills · Topic and difficulty stay hidden until submission. `, checkpointRule) : null,
+      tapSubmits && item.kind === 'mcq' ? h('p', { class: 'small-note muted' }, 'Tapping an option submits it.') : null,
+      body.el, hints?.box, controls, saveNote, after, skillSlot);
+    mount(root, h('h1', { class: 'visually-hidden' }, `${title || cfg.title}: ${modeLabel(mode)}`), panel);
     focusIn(root, '.prompt');
     Object.assign(current, { body, after, controls, famLabel, skillSlot, progress, progressText, saveNote, levelStrip });
     if (resumed) {
@@ -346,7 +359,7 @@ export function runFeedbackSession(root, { sectionId, mode, family, count, store
     const sol = diagnose && !result.correct && item.solution?.steps?.length
       ? diagnosePanel(item, (d) => onMiss?.({ item, response, ...d }), () => solutionPanel(item, { stepwise: true }))
       : solutionPanel(item, { stepwise: !result.correct });
-    const pace = paceMs && !response.skip ? h('p', { class: 'small-note num' }, `Answered in ${(ms / 1000).toFixed(1)} s · exam pace ${paceMs / 1000} s${ms > paceMs ? ' · slower than the exam allows' : ''}`) : null;
+    const pace = paceMs && !response.skip ? h('p', { class: 'small-note num practice-timing' }, `Answered in ${(ms / 1000).toFixed(1)} s · exam pace ${paceMs / 1000} s${ms > paceMs ? ' · slower than the exam allows' : ''}`) : null;
     mount(current.after, banner, pace, sol,
       h('div', { class: 'row', style: { marginTop: '12px' } }, h('button', { class: 'btn primary', type: 'button', onclick: () => { idx++; show(); } }, idx + 1 >= limit ? 'Finish' : 'Next (Enter)'),
         !result.correct && lessonForFamily(sectionId, item.family) ? h('a', { class: 'btn', href: `#/study/lesson/${lessonForFamily(sectionId, item.family)}` }, `Study: ${familyTitle(section, item.family)}`) : null));
@@ -410,7 +423,7 @@ export function runFeedbackSession(root, { sectionId, mode, family, count, store
         h('span', { class: 'small-note muted' }, family ? learningEvidence(store.coverage(sectionId, f)) : learningStatus(store.coverage(sectionId, f))));
     });
     setRail(n / limit, n === limit ? 'Session complete' : `Session ended · ${n} of ${limit} answered`);
-    mount(root, h('section', { class: 'field session-summary' },
+    mount(root, h('section', { class: `field session-summary${showTimer() ? '' : ' practice-timer-hidden'}` },
       h('h2', { class: 'field-label' }, `${modeLabel(mode)} summary`),
       h('p', { class: 'small-note muted' }, n === limit ? `Block complete · ${n}/${limit} answered` : `Ended early · ${n}/${limit} answered. Submitted answers still count towards skill progress.`),
       freshSearchStopped ? h('p', { class: 'fresh-questions-status', role: 'status' }, family
@@ -431,7 +444,7 @@ export function runFeedbackSession(root, { sectionId, mode, family, count, store
       n ? h('div', { class: 'summary-stats' },
         h('span', {}, h('span', { class: 'num big' }, `${correct}/${n}`), ' right'),
         h('span', {}, h('span', { class: 'num big xp-tick' }, '+0'), ' XP'),
-        h('span', {}, h('span', { class: 'num big' }, `${Math.floor(spentS / 60)}:${String(spentS % 60).padStart(2, '0')}`), ' on questions'))
+        h('span', { class: 'practice-timing' }, h('span', { class: 'num big' }, `${Math.floor(spentS / 60)}:${String(spentS % 60).padStart(2, '0')}`), ' on questions'))
         : h('p', { class: 'muted' }, mode === 'mistakes' ? 'Nothing is due for review in this task right now.' : 'No questions answered.'),
       n ? h('ol', { class: 'summary-list' }, famRows) : null,
       mixedAttempt && n ? mixedEvidence(log) : null,
