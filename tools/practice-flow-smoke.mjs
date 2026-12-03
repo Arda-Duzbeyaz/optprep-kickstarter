@@ -2,6 +2,7 @@
 // No user progress, live accounts or assessment pages are accessed.
 // Run: OPTPREP_TEST_JSDOM=/path/to/jsdom node tools/practice-flow-smoke.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { JSDOM } = require(process.env.OPTPREP_TEST_JSDOM || 'jsdom');
@@ -14,7 +15,7 @@ Date.now = () => wall;
 Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true });
 globalThis.requestAnimationFrame = () => ++nextFrame;
 globalThis.cancelAnimationFrame = () => {};
-const { runFeedbackSession } = await import('../src/ui/runner.js');
+const { runExam, runFeedbackSession } = await import('../src/ui/runner.js');
 const { makeStore, memoryBackend, KEY } = await import('../src/core/store.js');
 const { sectionMap } = await import('../src/ui/pages/section-map.js');
 const { sectionPage } = await import('../src/ui/pages/section.js');
@@ -22,6 +23,7 @@ const { pathPage } = await import('../src/ui/pages/path.js');
 const { progressPage } = await import('../src/ui/pages/progress.js');
 const { activatePreset } = await import('../config/presets.js');
 const { SECTION_MODULES } = await import('../src/sections/index.js');
+const { BTO_CHECKPOINT_MS } = await import('../src/core/recognition.js');
 const root = document.getElementById('view');
 const button = (label) => [...root.querySelectorAll('button')].find((b) => b.textContent === label);
 const prompt = () => root.querySelector('.prompt')?.textContent;
@@ -151,6 +153,57 @@ try {
     button(count===10?'Finish':'End session').click();
     const check=sectionMap(store,'bto').units.flatMap(u=>u.rows).find(r=>r.id==='drill');eq(check.done,count===10);
   }
-  console.log(`${checks} practice-flow assertions passed: all answer kinds, drafts, feedback/RNG resume, levels, completion, mixed cues, visibility, recovery, dashboards and drill checkpoints.`);
+
+  // Hide the timing display without touching the active question or its mastery clock.
+  const style = document.createElement('style');
+  style.textContent = readFileSync(new URL('../src/ui/styles.css', import.meta.url), 'utf8');
+  document.head.append(style);
+  const displays = (selector) => [...root.querySelectorAll(selector)].map((el) => dom.window.getComputedStyle(el).display);
+  const timerState = () => button('Show timer')?.getAttribute('aria-pressed');
+  const timerBackend = memoryBackend();
+  store = makeStore(timerBackend);
+  start(store);
+  const first = store.practiceSession('bto').current.item;
+  choose(first);
+  const draftBeforeToggle = structuredClone(store.practiceSession('bto'));
+  eq(timerState(), 'true', 'the timer is visible by default');
+  ok(displays('.qhead .practice-timing').some((display) => display !== 'none'));
+  advance(1200);
+  button('Show timer').click();
+  eq(timerState(), 'false');
+  eq(displays('.practice-timing'), ['none', 'none'], 'the pace line and numerical target are hidden');
+  eq(store.practiceSession('bto'), draftBeforeToggle, 'toggling preserves the question and selected answer');
+  advance(1800);
+  button('Submit').click();
+  eq(store.practiceSession('bto').log[0].ms, 3000);
+  eq(store.recognition()[`bto:${first.family}`].lastReason, 'qualifying');
+  button('Next (Enter)').click();
+  eq(timerState(), 'false', 'the preference survives Next');
+  const second = store.practiceSession('bto').current.item;
+  choose(second);
+  advance(BTO_CHECKPOINT_MS + 1);
+  button('Submit').click();
+  eq(store.recognition()[`bto:${second.family}`].lastReason, 'pace', 'slow answers still use the original mastery budget');
+  button('Show timer').click();
+  eq(timerState(), 'true');
+  ok(displays('.qhead .practice-timing').some((display) => display !== 'none'), 'the clock can be shown again during feedback');
+  button('Show timer').click();
+  stop(); stop = () => {};
+  const savedBlock = structuredClone(store.practiceSession('bto'));
+  store = makeStore(timerBackend);
+  start(store);
+  eq(timerState(), 'false', 'the preference survives a reload');
+  eq(store.practiceSession('bto').current, savedBlock.current, 'reload restores the same question and feedback');
+  eq(store.practiceSession('bto').log, savedBlock.log, 'reload preserves submitted answers');
+  button('End session').click();
+  eq(displays('.summary-stats .practice-timing'), ['none']);
+  button('Start another 10 questions').click();
+  eq(timerState(), 'false', 'a new block retains the preference');
+  stop(); stop = () => {};
+  stop = runExam(root, { sectionId: 'bto', store, items: [first], mock: true });
+  eq(timerState(), undefined, 'full mock sections have no practice toggle');
+  ok(displays('.timer').some((display) => display !== 'none'), 'the mock timer is visible');
+
+  console.log(`${checks} practice-flow assertions passed: answer kinds, saved drafts and feedback, learning, checkpoints, timer visibility and persistence, and timed mocks.`);
 } catch (error) { console.error('Practice-flow failure:',error); throw error; }
 finally { try { stop(); } finally { dom.window.close(); } }
